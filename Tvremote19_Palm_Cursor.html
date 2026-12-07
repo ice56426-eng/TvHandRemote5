@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Hand Mapping &amp; Gesture Controller</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+  <style>
+    :root { --bg: #0b0f19; --panel: #131a2a; --accent: #00f0ff; --glow: rgba(0,240,255,0.3); --danger: #ff3b5c; --ok: #00e676; --txt: #e2e8f0; --muted: #8b9bb4; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--txt); display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 18px; }
+    header, .main-grid, .output-section { width: 100%; max-width: 1150px; }
+    header { display: flex; justify-content: space-between; align-items: center; background: var(--panel); padding: 12px 20px; border-radius: 12px; border: 1px solid #1e293b; margin-bottom: 18px; gap: 12px; flex-wrap: wrap; position: relative; z-index: 40; }
+    h1 { font-size: 1.2rem; color: var(--accent); }
+    .top-cam { display: flex; align-items: center; gap: 10px; background: var(--bg); padding: 6px 12px; border-radius: 10px; border: 1px solid #1e293b; }
+    #statusText { font-size: 0.85rem; color: var(--accent); font-family: monospace; }
+    .status-bar { display: flex; align-items: center; gap: 14px; font-family: monospace; font-size: 0.9rem; }
+    .badge { padding: 5px 12px; border-radius: 20px; font-weight: bold; background: rgba(0,230,118,0.15); color: var(--ok); border: 1px solid var(--ok); }
+    .badge.off { background: rgba(255,59,92,0.15); color: var(--danger); border-color: var(--danger); }
+    button { background: var(--accent); color: #000; border: none; padding: 8px 14px; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 0.85rem; }
+    button:hover { box-shadow: 0 0 12px var(--glow); }
+    button.sec { background: #1e293b; color: var(--txt); border: 1px solid #334155; }
+    .main-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; align-items: stretch; }
+    .viewport-card { position: relative; background: #000; border-radius: 12px; overflow: hidden; border: 1px solid #1e293b; min-height: 500px; display: flex; flex-direction: column; }
+    .tabs-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--bg); border-bottom: 1px solid #1e293b; overflow-x: auto; z-index: 30; }
+    .tab-pill { display: flex; align-items: center; gap: 6px; background: var(--panel); color: var(--muted); border: 1px solid #283548; padding: 5px 12px; border-radius: 6px; font-size: 0.82rem; cursor: pointer; max-width: 160px; white-space: nowrap; }
+    .tab-pill.active { border-color: var(--accent); color: var(--accent); background: rgba(0,240,255,0.1); font-weight: 600; }
+    .tab-pill span { overflow: hidden; text-overflow: ellipsis; }
+    .tab-close { background: none; border: none; color: var(--muted); padding: 0 4px; font-size: 0.85rem; }
+    .tab-close:hover { color: var(--danger); box-shadow: none; }
+    .stage { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; background: #000; }
+    
+    canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); z-index: 1; pointer-events: none; }
+    #browserFrame { position: absolute; inset: 0; width: 100%; height: 100%; border: none; background: #fff; display: none; }
+    #browserFrame.visible { display: block; }
+    .center-controls { position: relative; z-index: 20; display: flex; flex-direction: column; align-items: center; gap: 12px; width: 90%; max-width: 500px; }
+    .search-form { width: 100%; display: flex; gap: 8px; background: rgba(11,15,25,0.92); padding: 8px 10px; border-radius: 10px; border: 1px solid var(--accent); }
+    #searchInput { flex: 1; background: transparent; border: none; color: var(--txt); font-size: 1rem; padding: 6px 10px; outline: none; }
+    #permBanner { display: none; width: 100%; background: rgba(255,59,92,0.16); border: 1px solid var(--danger); color: #fecdd3; padding: 12px; border-radius: 10px; font-size: 0.85rem; line-height: 1.4; }
+    .right-col { display: flex; flex-direction: column; gap: 12px; }
+    .legend-card { background: var(--panel); border-radius: 12px; padding: 18px; border: 1px solid #1e293b; flex: 1; }
+    .legend-card h2 { font-size: 1rem; margin-bottom: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+    .gesture-list { list-style: none; display: flex; flex-direction: column; gap: 9px; }
+    .gesture-item { display: flex; justify-content: space-between; padding: 9px 13px; background: var(--bg); border-radius: 8px; border: 1px solid transparent; font-size: 0.92rem; }
+    .gesture-item.active { border-color: var(--accent); background: rgba(0,240,255,0.08); }
+    .gesture-item.primed { border-color: #f59e0b; background: rgba(245,158,11,0.12); }
+    .gesture-action { font-family: monospace; color: var(--accent); }
+    #fullscreenBtn { display: flex; align-items: center; gap: 12px; background: transparent; color: var(--txt); padding: 6px 8px; font-size: 1rem; }
+    #fullscreenBtn:hover { box-shadow: none; color: var(--accent); }
+    .fs-icon { width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--accent); background: var(--panel); color: var(--accent); display: flex; align-items: center; justify-content: center; }
+    .output-section { margin-top: 18px; background: var(--panel); padding: 18px; border-radius: 12px; border: 1px solid #1e293b; }
+    .output-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 0.85rem; color: var(--muted); text-transform: uppercase; }
+    #commandOutput { width: 100%; background: var(--bg); border: 2px solid var(--accent); border-radius: 8px; padding: 14px; font-size: 1.4rem; font-weight: bold; color: var(--accent); text-align: center; letter-spacing: 1.5px; text-transform: uppercase; outline: none; }
+    .exec-drawer { margin-top: 10px; background: var(--bg); border: 1px solid #1e293b; border-radius: 8px; padding: 10px; font-family: monospace; font-size: 0.8rem; color: var(--muted); max-height: 90px; overflow-y: auto; display: none; }
+    .exec-drawer.open { display: block; }
+    @media (max-width: 900px) { .main-grid { grid-template-columns: 1fr; } }
+  
+    .stage { min-height: 0; overflow: hidden; }
+    .viewport-card.pseudo-fs { position: fixed; inset: 0; z-index: 9999; border-radius: 0; min-height: 0; width: 100vw; height: 100vh; border: none; }
+    .viewport-card:fullscreen { border-radius: 0; min-height: 0; width: 100vw; height: 100vh; }
+    .tabs-bar #addrInput { flex: 1; min-width: 140px; background: var(--panel); border: 1px solid #283548; color: var(--txt); border-radius: 6px; padding: 5px 10px; font-size: 0.82rem; outline: none; }
+    #webcam { display: block; position: absolute; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+    .stage.pip canvas { inset: auto; right: 12px; bottom: 12px; width: 220px; height: 165px; border-radius: 10px; border: 2px solid var(--accent); z-index: 25; box-shadow: 0 0 18px var(--glow); }
+    #cursor { position: absolute; left: 0; top: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 3px solid var(--accent); background: rgba(0,240,255,0.18); box-shadow: 0 0 14px var(--accent); z-index: 40; pointer-events: none; display: none; transition: transform .08s, background .08s; }
+    #cursor.pinch { transform: scale(0.6); background: var(--ok); border-color: var(--ok); }
+    #permBanner a { color: #fff; }
+    #permBanner.info { background: rgba(0,240,255,0.10); border-color: var(--accent); color: var(--txt); }
+    .stage .center-controls { z-index: 20; }
+    #browserFrame { z-index: 15; }
+
+    .free-watch { background: var(--panel); border: 1px solid #1e293b; border-radius: 12px; padding: 14px 16px; }
+    .free-watch summary { color: var(--accent); font-weight: 700; cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .free-watch summary::-webkit-details-marker { display: none; }
+    .free-watch summary::after { content: '+'; font-size: 1.2rem; line-height: 1; }
+    .free-watch[open] summary::after { content: '−'; }
+    .free-watch-intro { color: var(--muted); font-size: .78rem; margin: 9px 0 12px; line-height: 1.4; }
+    .free-watch-group { margin-top: 12px; }
+    .free-watch-group h3 { color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .09em; margin-bottom: 7px; }
+    .free-watch-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .free-watch-links a { display: block; min-width: 0; padding: 8px 9px; border-radius: 7px; background: var(--bg); border: 1px solid #283548; color: var(--txt); text-decoration: none; font-size: .82rem; overflow-wrap: anywhere; }
+    .free-watch-links a:hover, .free-watch-links a:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+    @media (max-width: 420px) { .free-watch-links { grid-template-columns: 1fr; } }
+
+</style>
+</head>
+</head>
+<body>
+  <header>
+    <h1>Live Hand Mapping &amp; Gesture Controller</h1>
+    <div class="top-cam">
+      <span id="statusText">Initializing hand tracking...</span>
+      <button type="button" id="startBtn">Allow Webcam Access</button>
+      <button type="button" id="wakeBtn" class="sec">Wake System</button>
+    </div>
+    <div class="status-bar">
+      <span id="coordsDisplay">Index X: -- | Y: --</span>
+      <span id="systemStatus" class="badge">SYSTEM: ACTIVE</span>
+    </div>
+  </header>
+
+  <div class="main-grid">
+    <div class="viewport-card" id="card">
+      <div class="tabs-bar" id="tabsBar">
+        <strong style="margin-right:4px;">Tabs:</strong>
+        <button type="button" id="addTabBtn" class="sec" style="padding:4px 10px;">+</button>
+        <input type="text" id="addrInput" placeholder="Search or enter URL (works in full screen too)" autocomplete="off" />
+        <button type="button" id="toggleViewBtn" class="sec" style="padding:4px 10px;font-size:0.78rem;white-space:nowrap;">Show Hand Cam</button>
+      </div>
+      <div class="stage" id="stage">
+        <video id="webcam" autoplay playsinline muted></video>
+        <canvas id="outputCanvas" width="640" height="480"></canvas>
+        <div id="cursor"></div>
+        <iframe id="browserFrame" sandbox="allow-same-origin allow-forms allow-popups"></iframe>
+        <div class="center-controls" id="centerControls">
+          <form class="search-form" id="searchForm">
+            <input type="text" id="searchInput" placeholder="Search Google or enter URL..." autocomplete="off" />
+            <button type="submit">Search</button>
+          </form>
+          <div id="permBanner"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="right-col">
+      <div class="legend-card">
+        <h2>Gesture Commands</h2>
+        <ul class="gesture-list">
+          <li class="gesture-item" data-cmd="Select"><span>Pinch (Index + Thumb)</span><span class="gesture-action">Select</span></li>
+          <li class="gesture-item" data-cmd="Point Up"><span>Point Up</span><span class="gesture-action">UP</span></li>
+          <li class="gesture-item" data-cmd="Point Down"><span>Point Down</span><span class="gesture-action">DOWN</span></li>
+          <li class="gesture-item" data-cmd="Point Left"><span>Point Left</span><span class="gesture-action">LEFT</span></li>
+          <li class="gesture-item" data-cmd="Point Right"><span>Point Right</span><span class="gesture-action">RIGHT</span></li>
+          <li class="gesture-item" data-cmd="Go Home"><span>Tiger Claw</span><span class="gesture-action">Go Home</span></li>
+          <li class="gesture-item" data-cmd="Turn Off"><span>Closed Fist</span><span class="gesture-action">Turn Off</span></li>
+          <li class="gesture-item" id="fsLegendItem" data-cmd="Full Screen"><span>Together &rarr; Pull Apart</span><span class="gesture-action" id="fsLegendText">Full Screen</span></li>
+        </ul>
+      </div>
+      <button type="button" id="fullscreenBtn"><span class="fs-icon">[ ]</span><span id="fsBtnLabel">Full screen</span></button>
+
+      <details class="free-watch">
+        <summary>▶ Free Watch</summary>
+        <p class="free-watch-intro">Browse free video, movies, TV, and niche streaming services. Availability and sign-in requirements vary by title and region.</p>
+
+        <div class="free-watch-group">
+          <h3>Free video sites</h3>
+          <div class="free-watch-links">
+            <a href="https://archive.org/details/movies" target="_blank" rel="noopener noreferrer">Internet Archive</a>
+            <a href="https://vimeo.com" target="_blank" rel="noopener noreferrer">Vimeo</a>
+            <a href="https://www.dailymotion.com" target="_blank" rel="noopener noreferrer">Dailymotion</a>
+            <a href="https://www.youtube.com" target="_blank" rel="noopener noreferrer">YouTube</a>
+            <a href="https://www.pbs.org/video" target="_blank" rel="noopener noreferrer">PBS Video</a>
+            <a href="https://rumble.com" target="_blank" rel="noopener noreferrer">Rumble</a>
+            <a href="https://tubitv.com" target="_blank" rel="noopener noreferrer">Tubi</a>
+          </div>
+        </div>
+
+        <div class="free-watch-group">
+          <h3>Free with ads</h3>
+          <div class="free-watch-links">
+            <a href="https://pluto.tv" target="_blank" rel="noopener noreferrer">Pluto TV</a>
+            <a href="https://therokuchannel.roku.com" target="_blank" rel="noopener noreferrer">The Roku Channel</a>
+            <a href="https://watch.plex.tv" target="_blank" rel="noopener noreferrer">Plex</a>
+            <a href="https://www.amazon.com/gp/video/storefront" target="_blank" rel="noopener noreferrer">Amazon Free Movies &amp; TV</a>
+            <a href="https://www.crackle.com" target="_blank" rel="noopener noreferrer">Crackle</a>
+            <a href="https://www.xumo.com" target="_blank" rel="noopener noreferrer">Xumo Play</a>
+            <a href="https://www.samsungtvplus.com" target="_blank" rel="noopener noreferrer">Samsung TV Plus</a>
+            <a href="https://www.distro.tv" target="_blank" rel="noopener noreferrer">DistroTV</a>
+            <a href="https://www.fandangoathome.com" target="_blank" rel="noopener noreferrer">Fandango at Home</a>
+            <a href="https://www.redbox.com" target="_blank" rel="noopener noreferrer">Redbox</a>
+            <a href="https://www.filmrise.com" target="_blank" rel="noopener noreferrer">FilmRise</a>
+            <a href="https://retrovision.tv" target="_blank" rel="noopener noreferrer">Retrovision</a>
+            <a href="https://stirr.com" target="_blank" rel="noopener noreferrer">STIRR</a>
+          </div>
+        </div>
+
+        <div class="free-watch-group">
+          <h3>Network sites</h3>
+          <div class="free-watch-links">
+            <a href="https://www.cwtv.com" target="_blank" rel="noopener noreferrer">The CW</a>
+            <a href="https://www.nbc.com" target="_blank" rel="noopener noreferrer">NBC</a>
+            <a href="https://abc.com" target="_blank" rel="noopener noreferrer">ABC</a>
+            <a href="https://www.cbs.com" target="_blank" rel="noopener noreferrer">CBS</a>
+            <a href="https://www.fox.com" target="_blank" rel="noopener noreferrer">FOX</a>
+          </div>
+        </div>
+
+        <div class="free-watch-group">
+          <h3>Library &amp; niche streaming</h3>
+          <div class="free-watch-links">
+            <a href="https://www.kanopy.com" target="_blank" rel="noopener noreferrer">Kanopy</a>
+            <a href="https://www.hoopladigital.com" target="_blank" rel="noopener noreferrer">Hoopla</a>
+            <a href="https://www.viki.com" target="_blank" rel="noopener noreferrer">Viki</a>
+            <a href="https://www.crunchyroll.com" target="_blank" rel="noopener noreferrer">Crunchyroll</a>
+            <a href="https://www.classiccinemaonline.com" target="_blank" rel="noopener noreferrer">Classic Cinema Online</a>
+          </div>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <div class="output-section">
+    <div class="output-header">
+      <label for="commandOutput">Detected Gesture Command</label>
+      <button type="button" id="toggleLogBtn" class="sec" style="padding:4px 10px;font-size:0.75rem;">Execution Progress</button>
+    </div>
+    <input type="text" id="commandOutput" readonly placeholder="WAITING FOR HAND GESTURE..." />
+    <div class="exec-drawer" id="execDrawer"></div>
+  </div>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const video = $('webcam'), canvas = $('outputCanvas'), ctx = canvas.getContext('2d');
+const frame = $('browserFrame'), stage = $('stage'), card = $('card'), cursor = $('cursor');
+const banner = $('permBanner'), statusText = $('statusText'), cmdOut = $('commandOutput');
+const startBtn = $('startBtn'), sysBadge = $('systemStatus');
+const addr = $('addrInput'), searchInput = $('searchInput');
+
+/* ---------- helpers ---------- */
+function setStatus(t) { statusText.textContent = t; }
+function notify(html, info) { banner.className = info ? 'info' : ''; banner.innerHTML = html || ''; banner.style.display = html ? 'block' : 'none'; }
+function log(msg) {
+  const d = $('execDrawer'); const l = document.createElement('div');
+  l.textContent = new Date().toLocaleTimeString() + '  ' + msg; d.appendChild(l);
+  while (d.children.length > 60) d.removeChild(d.firstChild); d.scrollTop = d.scrollHeight;
+}
+$('toggleLogBtn').onclick = () => $('execDrawer').classList.toggle('open');
+const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; } };
+
+/* ---------- tabs / navigation ---------- */
+let tabs = [], active = null, camFull = false, nextId = 1;
+function newTab() { const t = { id: nextId++, title: 'New Tab', hist: [], i: -1 }; tabs.push(t); active = t; renderTabs(); layout(); return t; }
+function renderTabs() {
+  document.querySelectorAll('.tab-pill').forEach(n => n.remove());
+  const anchor = $('addTabBtn');
+  tabs.forEach(t => {
+    const p = document.createElement('div'); p.className = 'tab-pill' + (t === active ? ' active' : '');
+    const s = document.createElement('span'); s.textContent = t.i >= 0 ? t.hist[t.i].title : 'New Tab';
+    const x = document.createElement('button'); x.className = 'tab-close'; x.textContent = '✕';
+    p.onclick = () => { active = t; renderTabs(); showCurrent(); };
+    x.onclick = e => { e.stopPropagation(); closeTab(t); };
+    p.append(s, x); anchor.parentNode.insertBefore(p, anchor);
+  });
+}
+function closeTab(t) {
+  tabs = tabs.filter(k => k !== t);
+  if (!tabs.length) newTab(); else if (active === t) active = tabs[tabs.length - 1];
+  renderTabs(); showCurrent();
+}
+$('addTabBtn').onclick = () => { newTab(); showCurrent(); };
+
+function layout() {
+  const page = active && active.i >= 0;
+  frame.classList.toggle('visible', !!page && !camFull);
+  stage.classList.toggle('pip', !!page && !camFull);
+  $('centerControls').style.display = page ? 'none' : 'flex';
+  $('toggleViewBtn').textContent = camFull ? 'Show Page' : 'Show Hand Cam';
+  addr.value = page ? active.hist[active.i].url : '';
+}
+function showCurrent() {
+  if (active && active.i >= 0) renderEntry(active.hist[active.i]);
+  layout(); renderTabs();
+}
+$('toggleViewBtn').onclick = () => { camFull = !camFull; layout(); };
+
+function toUrl(q) {
+  q = q.trim();
+  if (/^https?:\/\//i.test(q)) return q;
+  if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(q)) return 'https://' + q;
+  return 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q);
+}
+function unwrap(href) {
+  try { const u = new URL(href); if (/duckduckgo\.com$/.test(u.hostname) && u.pathname === '/l/' && u.searchParams.get('uddg')) return u.searchParams.get('uddg'); } catch (e) {}
+  return href;
+}
+async function fetchPage(url) {
+  const proxies = [u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u), u => 'https://corsproxy.io/?' + encodeURIComponent(u)];
+  for (const p of proxies) {
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 12000);
+      const r = await fetch(p(url), { signal: ctl.signal }); clearTimeout(t);
+      if (!r.ok) continue; const txt = await r.text(); if (txt.length > 200) return txt;
+    } catch (e) {}
+  }
+  return null;
+}
+function prepare(html, url) {
+  const d = new DOMParser().parseFromString(html, 'text/html');
+  d.querySelectorAll('script,noscript,iframe,object,embed,meta[http-equiv]').forEach(n => n.remove());
+  d.querySelectorAll('*').forEach(n => [...n.attributes].forEach(a => { if (/^on/i.test(a.name)) n.removeAttribute(a.name); }));
+  const b = d.createElement('base'); b.href = url; d.head.prepend(b);
+  return { html: '<!DOCTYPE html>' + d.documentElement.outerHTML, title: (d.title || '').trim() };
+}
+async function go(input) {
+  if (!input || !input.trim()) return;
+  if (!active) newTab();
+  const tab = active, url = toUrl(input);
+  setStatus('Loading ' + host(url) + '…'); notify('Loading ' + host(url) + '…', true);
+  const entry = { url, html: null, title: host(url) };
+  const raw = await fetchPage(url);
+  if (raw) { const p = prepare(raw, url); entry.html = p.html; entry.title = p.title || host(url); }
+  tab.hist = tab.hist.slice(0, tab.i + 1); tab.hist.push(entry); tab.i = tab.hist.length - 1;
+  log('Open ' + url + (raw ? '' : ' (direct frame)'));
+  setStatus(camOn ? 'Tracking hand…' : 'Camera off');
+  if (tab === active) showCurrent();
+}
+function renderEntry(e) {
+  frame.onload = () => { try { if (e.html && frame.contentDocument && frame.contentDocument.body) attach(frame.contentDocument); } catch (err) {} };
+  if (e.html) {
+    notify('');
+    frame.setAttribute('sandbox', 'allow-same-origin allow-forms allow-popups');
+    frame.srcdoc = e.html;
+  } else {
+    frame.setAttribute('sandbox', 'allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+    frame.removeAttribute('srcdoc'); frame.src = e.url;
+    notify('Couldn\'t load this page in controllable mode, so it opened as a plain embed. Many sites block embedding (blank frame), and gestures can\'t scroll or click inside it. <a href="' + e.url + '" target="_blank" rel="noopener">Open in a new tab</a>.');
+  }
+}
+function attach(doc) {
+  doc.addEventListener('click', ev => {
+    const a = ev.target.closest && ev.target.closest('a[href]');
+    if (!a) return; ev.preventDefault();
+    const h = a.getAttribute('href');
+    if (h && !h.startsWith('#') && !/^javascript:/i.test(h)) go(unwrap(a.href));
+  }, true);
+  doc.addEventListener('submit', ev => {
+    ev.preventDefault(); const f = ev.target;
+    const u = new URL(f.getAttribute('action') || doc.baseURI, doc.baseURI);
+    for (const [k, v] of new FormData(f)) u.searchParams.set(k, v);
+    go(u.href);
+  }, true);
+}
+// Free Watch: open selected streaming sites in the built-in iframe browser.
+document.querySelectorAll('.free-watch-links a').forEach(link => {
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    const url = link.href;
+    go(url);
+    addr.value = url;
+  });
+});
+
+$('searchForm').addEventListener('submit', e => { e.preventDefault(); go(searchInput.value); searchInput.value = ''; });
+addr.addEventListener('keydown', e => { if (e.key === 'Enter') go(addr.value); });
+
+/* ---------- full screen (works with the page + hand tracking) ---------- */
+let fs = false, fsReal = false;
+function setFull(on) {
+  fs = on; card.classList.toggle('pseudo-fs', on);
+  if (on) { if (card.requestFullscreen) card.requestFullscreen().catch(() => {}); }
+  else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  $('fsLegendText').textContent = on ? 'Exit Full Screen' : 'Full Screen';
+  $('fsBtnLabel').textContent = on ? 'Exit full screen' : 'Full screen';
+  log(on ? 'Full screen on' : 'Full screen off');
+}
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) fsReal = true;
+  else if (fsReal) { fsReal = false; if (fs) setFull(false); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && fs) setFull(false); });
+$('fullscreenBtn').onclick = () => setFull(!fs);
+
+/* ---------- system on/off ---------- */
+let systemOn = true;
+function setSystem(on) {
+  systemOn = on; sysBadge.textContent = 'SYSTEM: ' + (on ? 'ACTIVE' : 'OFF'); sysBadge.classList.toggle('off', !on);
+  if (!on) cursor.style.display = 'none';
+}
+$('wakeBtn').onclick = () => setSystem(true);
+
+/* ---------- camera ---------- */
+let camOn = false, hands = null, busy = false;
+async function startCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    notify('This browser context can\'t use the camera. Open the file in Chrome (or host it on https), not inside another app.'); return;
+  }
+  try {
+    setStatus('Requesting camera permission…');
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+    video.srcObject = stream; await video.play(); camOn = true; startBtn.style.display = 'none'; notify('');
+    setStatus('Loading hand model…'); await initHands();
+  } catch (e) {
+    camOn = false;
+    const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+    notify(denied ? 'Camera access is blocked. Click the camera/lock icon in Chrome\'s address bar, choose <b>Allow</b>, then press <b>Allow Webcam Access</b>.'
+                  : 'Couldn\'t start the camera (' + (e && e.name || 'error') + '). Close other apps using it, then press <b>Allow Webcam Access</b>.');
+    setStatus('Camera off');
+  }
+}
+startBtn.onclick = startCamera;
+async function initHands() {
+  if (typeof Hands === 'undefined') { setStatus('Hand model failed to load'); notify('The hand-tracking library didn\'t load. Check your internet connection and reload.'); return; }
+  hands = new Hands({ locateFile: f => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + f });
+  hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+  hands.onResults(onResults);
+  await hands.initialize();
+  setStatus('Tracking hand…'); log('Hand tracking ready');
+  requestAnimationFrame(loop);
+}
+async function loop() {
+  if (hands && video.readyState >= 2 && !busy) { busy = true; try { await hands.send({ image: video }); } catch (e) {} busy = false; }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- gesture classification ---------- */
+const P = (l, i) => l[i];
+const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) * 0.5);
+function ang(a, b, c) {
+  const v1 = [a.x - b.x, a.y - b.y, a.z - b.z], v2 = [c.x - b.x, c.y - b.y, c.z - b.z];
+  const dot = v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2];
+  return Math.acos(Math.max(-1, Math.min(1, dot / (Math.hypot(...v1) * Math.hypot(...v2) || 1)))) * 180 / Math.PI;
+}
+const FING = [[5, 6, 8], [9, 10, 12], [13, 14, 16], [17, 18, 20]];
+function classify(l) {
+  // Finger joint angles tell us whether the index finger is extended.
+  // Direction is measured from the index-finger knuckle (MCP) to its tip.
+  const a = FING.map(f => ang(l[f[0]], l[f[1]], l[f[2]]));
+  const palm = d3(l[0], l[9]) || 0.1;
+  const allCurled = a.every(x => x < 100);
+  const pinchD = d3(l[4], l[8]) / palm;
+
+  if (pinchD < 0.35 && !allCurled && a[1] > 105) return 'Select';
+  if (allCurled) return 'Turn Off';
+  if (a.every(x => x > 155) && d3(l[4], l[17]) / palm > 0.9) return 'Wake';
+
+  // A directional point: index extended, the other three fingers curled.
+  const indexExtended = a[0] > 150;
+  const otherFingersCurled = a.slice(1).every(x => x < 125);
+  if (indexExtended && otherFingersCurled) {
+    // Mirror horizontal direction to match the on-screen, selfie-style view.
+    const dx = l[5].x - l[8].x;
+    const dy = l[8].y - l[5].y; // MediaPipe y increases downward.
+    const length = Math.hypot(dx, dy);
+
+    // Ignore nearly vertical/foreshortened fingers and require a clear axis.
+    if (length > 0.045) {
+      const horizontal = Math.abs(dx);
+      const vertical = Math.abs(dy);
+      if (vertical > horizontal * 1.18) {
+        return dy < 0 ? 'Point Up' : 'Point Down';
+      }
+      if (horizontal > vertical * 1.18) {
+        return dx > 0 ? 'Point Right' : 'Point Left';
+      }
+    }
+  }
+
+  // Keep the open-hand "go home" gesture separate from directional pointing.
+  const bent = a.filter(x => x >= 100 && x <= 150).length;
+  if (bent >= 3 && a.every(x => x > 70 && x < 160)) return 'Go Home';
+  return null;
+}
+
+/* ---------- command execution ---------- */
+const items = [...document.querySelectorAll('.gesture-item')];
+const NEED = { 'Select': 3, 'Point Up': 4, 'Point Down': 4, 'Point Left': 5, 'Point Right': 5, 'Go Home': 10, 'Turn Off': 14, 'Wake': 18 };
+let cand = null, held = 0, lastFire = 0;
+function flash(cmd) {
+  items.forEach(i => { i.classList.remove('primed'); if (i.dataset.cmd === cmd || (cmd === 'Exit Full Screen' && i.dataset.cmd === 'Full Screen')) { i.classList.add('active'); setTimeout(() => i.classList.remove('active'), 700); } });
+}
+function setPrimed(cmd) { items.forEach(i => i.classList.toggle('primed', !!cmd && i.dataset.cmd === cmd)); }
+function frameDoc() { try { return frame.contentDocument && frame.contentDocument.body ? frame.contentDocument : null; } catch (e) { return null; } }
+function scrollPage(dy) {
+  if (!(active && active.i >= 0) || camFull) return;
+  const d = frameDoc();
+  if (d) d.defaultView.scrollBy(0, dy);
+}
+function clickAt(x, y) {
+  const pageShown = active && active.i >= 0 && !camFull;
+  if (pageShown) {
+    const d = frameDoc();
+    if (!d) { notify('This page is a plain embed (cross-site), so the browser doesn\'t let gestures click inside it. <a href="' + active.hist[active.i].url + '" target="_blank" rel="noopener">Open in a new tab</a>.'); return; }
+    const el = d.elementFromPoint(x, y); if (!el) return;
+    const t = el.closest('a,button,input,textarea,select,label,summary,[role=button]') || el;
+    if (/^(INPUT|TEXTAREA)$/.test(t.tagName)) t.focus(); else t.click();
+    log('Select <' + t.tagName.toLowerCase() + '>');
+  } else {
+    const r = stage.getBoundingClientRect();
+    const el = document.elementFromPoint(r.left + x, r.top + y); if (!el) return;
+    const t = el.closest('button,input,a') || el;
+    if (t.tagName === 'INPUT') t.focus(); else if (t.click) t.click();
+  }
+}
+function run(cmd) {
+  cmdOut.value = cmd; flash(cmd); log('Gesture: ' + cmd);
+  const tab = active;
+  switch (cmd) {
+    case 'Select': clickAt(cx, cy); break;
+    case 'Point Up': scrollPage(-180); break;
+    case 'Point Down': scrollPage(180); break;
+    case 'Point Left': if (tab && tab.i >= 0) { tab.i--; showCurrent(); } break;
+    case 'Point Right': if (tab && tab.i < tab.hist.length - 1) { tab.i++; showCurrent(); } break;
+    case 'Go Home': if (tab) { tab.i = -1; camFull = false; layout(); renderTabs(); notify(''); } break;
+    case 'Turn Off': setSystem(false); break;
+    case 'Wake': setSystem(true); break;
+  }
+}
+
+/* ---------- main per-frame handler ---------- */
+let cx = 0, cy = 0, tx = 0, ty = 0, togetherAt = 0, fsCool = 0;
+const CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function onResults(res) {
+  ctx.save(); ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(res.image, 0, 0, canvas.width, canvas.height);
+  const hs = res.multiHandLandmarks || [];
+  hs.forEach(l => {
+    ctx.strokeStyle = '#00f0ff'; ctx.lineWidth = 3;
+    CONN.forEach(([a, b]) => { ctx.beginPath(); ctx.moveTo(l[a].x * canvas.width, l[a].y * canvas.height); ctx.lineTo(l[b].x * canvas.width, l[b].y * canvas.height); ctx.stroke(); });
+    ctx.fillStyle = '#ff3b5c'; l.forEach(p => { ctx.beginPath(); ctx.arc(p.x * canvas.width, p.y * canvas.height, 4, 0, 7); ctx.fill(); });
+  });
+  ctx.restore();
+
+  const now = performance.now();
+  if (!hs.length) { cursor.style.display = 'none'; $('coordsDisplay').textContent = 'Index X: -- | Y: --'; cand = null; held = 0; setPrimed(null); return; }
+  const l = hs[0];
+  $('coordsDisplay').textContent = 'Index X: ' + Math.round((1 - l[8].x) * 100) + ' | Y: ' + Math.round(l[8].y * 100);
+
+  // two hands: together -> pull apart = full screen toggle
+  if (hs.length === 2 && systemOn) {
+    const d = Math.hypot(hs[0][9].x - hs[1][9].x, hs[0][9].y - hs[1][9].y);
+    if (d < 0.22) { togetherAt = now; setPrimed('Full Screen'); }
+    else if (togetherAt && d > 0.5 && now - togetherAt < 1800 && now > fsCool) {
+      togetherAt = 0; fsCool = now + 1800; setFull(!fs); cmdOut.value = fs ? 'Full Screen' : 'Exit Full Screen'; flash('Full Screen'); setPrimed(null);
+    }
+    cursor.style.display = 'none'; cand = null; held = 0; return;
+  }
+  if (togetherAt && now - togetherAt > 1800) { togetherAt = 0; setPrimed(null); }
+
+  const g = classify(l);
+  if (!systemOn) {
+    cursor.style.display = 'none';
+    if (g === 'Wake') { held = g === cand ? held + 1 : 0; cand = g; if (held === NEED.Wake) run('Wake'); } else { cand = null; held = 0; }
+    return;
+  }
+  // pointer = palm center (wrist + the four finger knuckles), mirrored, expanded so edges are reachable.
+  // These landmarks don't move when you pinch, so selecting won't shift the cursor.
+  const r = stage.getBoundingClientRect();
+  const PALM = [0, 5, 9, 13, 17];
+  const mx = PALM.reduce((s, i) => s + l[i].x, 0) / PALM.length;
+  const my = PALM.reduce((s, i) => s + l[i].y, 0) / PALM.length;
+  const nx = Math.min(1, Math.max(0, ((1 - mx) - 0.15) / 0.7)), ny = Math.min(1, Math.max(0, (my - 0.15) / 0.7));
+  // While pinching, freeze the target so the cursor stays exactly where it was.
+  if (g !== 'Select' || cursor.style.display !== 'block') { tx = nx * r.width; ty = ny * r.height; }
+  if (cursor.style.display !== 'block') { cx = tx; cy = ty; }
+  const ease = g === 'Select' ? 0 : 0.35;
+  cx += (tx - cx) * ease; cy += (ty - cy) * ease;
+  cursor.style.display = 'block'; cursor.style.left = cx + 'px'; cursor.style.top = cy + 'px';
+  cursor.classList.toggle('pinch', g === 'Select');
+
+  if (g === cand) held++; else { cand = g; held = 0; }
+  if (!g || g === 'Wake') { setPrimed(null); return; }
+  setPrimed(held >= 1 ? g : null);
+  if (g && NEED[g] && held === NEED[g] && now - lastFire > 850) {
+    lastFire = now;
+    run(g);
+  }
+}
+
+/* ---------- boot ---------- */
+newTab(); layout();
+notify('Allow the camera when Chrome asks. Then type a search or URL and use gestures to control the page.', true);
+window.addEventListener('load', () => setTimeout(startCamera, 200));
+})();
+
+</script>
+</body>
+</html>
